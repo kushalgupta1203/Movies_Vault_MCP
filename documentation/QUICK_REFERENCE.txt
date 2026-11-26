@@ -1,0 +1,66 @@
+MOVIESVAULT MCP - QUICK REFERENCE
+=================================
+
+SETUP
+  python3.12 -m venv .venv && source .venv/bin/activate
+  pip install -r requirements.txt
+  cp .env.example .env        # set TMDB_API_READ_ACCESS_TOKEN and GEMINI_API_KEY
+
+RUN
+  python -m mcp_server --transport http     # http://127.0.0.1:8765/mcp
+  python -m mcp_server --transport stdio    # for stdio MCP hosts
+  streamlit run app.py                      # http://localhost:8501 (auto-starts server)
+  MCP_TRANSPORT=stdio streamlit run app.py  # app spawns server as child process
+
+VERIFY (bottom-up)
+  python scripts/test_tmdb_endpoints.py     # raw TMDB endpoints
+  python scripts/smoke_tmdb.py              # service layer   -> 14/14 passed
+  python scripts/mcp_check.py --transport stdio
+  python scripts/mcp_check.py --transport http   (server running)
+  python scripts/agent_cli.py               # 3 sample agent queries
+  python scripts/agent_cli.py "Trending TV shows"
+  python scripts/ui_check.py                # headless page renders
+  python scripts/ui_chat_check.py           # app.py + real chat turn
+  pytest                                    # 53 offline tests
+  ruff check . --exclude .venv
+
+INSPECTOR
+  npx @modelcontextprotocol/inspector       # Streamable HTTP -> http://127.0.0.1:8765/mcp
+
+KEY SETTINGS (.env)            DEFAULT
+  TMDB_API_READ_ACCESS_TOKEN   (required)
+  GEMINI_API_KEY               (required)
+  LLM_PROVIDER                 gemini
+  LLM_MODEL                    gemini-3.5-flash
+  LLM_FALLBACK_MODELS          gemini-3.5-flash-lite,gemini-3.1-flash-lite
+  LLM_TIMEOUT_SECONDS          120
+  MCP_TRANSPORT                http
+  MCP_HOST / MCP_PORT          127.0.0.1 / 8765
+  MCP_AUTOSTART_SERVER         true
+  MAX_AGENT_ITERATIONS         6
+  TMDB_MAX_RETRIES             6
+  LOG_LEVEL                    INFO
+
+DATA FLOW
+  Streamlit -> (LangGraph agent | SyncMCPClient) -> MCP -> FastMCP server
+            -> TMDB service layer (TMDBClient.request) -> api.themoviedb.org/3
+
+AGENT GRAPH
+  process_input -> identify_intent -> plan_query -> select_tools
+     select_tools --tool calls--> execute_tools -> process_results -> select_tools
+     select_tools --no calls----> generate_response -> END
+
+TOOL RESULT ENVELOPE
+  {"ok": true, ...}   |   {"ok": false, "error": {"type": "...", "message": "..."}}
+
+STOP / CLEAN
+  pkill -f "mcp_server --transport http"
+  streamlit cache clear
+
+COMMON ISSUES
+  ConnectError / resets to TMDB  -> VPN or DNS 1.1.1.1; raise TMDB_MAX_RETRIES
+  401 from TMDB                  -> use v4 Read Access Token
+  Gemini 503/504                 -> wait; fallbacks; LLM_MODEL
+  "MCP server not reachable"     -> start server / check port 8765
+  GET /mcp 406 in logs           -> expected (liveness probe)
+  SSE writer ClosedResourceError -> benign client disconnect

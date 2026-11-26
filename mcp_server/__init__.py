@@ -1,0 +1,1 @@
+"""MoviesVault MCP server package."""
