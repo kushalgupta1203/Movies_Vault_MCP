@@ -1,12 +1,14 @@
-# 🎬 MoviesVault MCP: Agentic Movie Discovery
+# MoviesVault MCP: Agentic Movie Discovery
+
+**Demo video:** [Watch the demo](https://drive.google.com/file/d/1OXlT-Yetcar2Vdig7mN-GPMYBEViLXyB/view?usp=sharing)
 
 Ask about movies, TV shows and people in natural language. A **LangGraph** agent (Gemini) picks
 tools and calls them through a **real MCP client/server connection**. The **FastMCP** server
 wraps the **TMDB v3 API** (authenticated with the v4 Bearer read-access token). A dark-themed
 **Streamlit** app sits on top.
 
-> 📚 Full documentation (run guide, tutorial, system design, tech deep dive, problems and decisions,
-> interview prep, API reference, ops, summary) is in [`documentation/`](documentation/README.md).
+Full documentation (run guide, tutorial, system design, tech deep dive, problems and decisions,
+interview prep, API reference, operations, summary) is in [`documentation/`](documentation/README.md).
 
 ## Architecture
 
@@ -39,6 +41,31 @@ wraps the **TMDB v3 API** (authenticated with the v4 Bearer read-access token). 
 ```
 
 Streamlit never imports `tmdb/`. Every request goes Streamlit → agent / MCP client → MCP server → TMDB.
+
+## Request flow
+
+### AI chat path
+
+1. The Streamlit chat page (`frontend/chat.py`) sends the user message to the LangGraph agent with a `thread_id`.
+2. `process_input` normalises the message. `identify_intent` classifies it with rules (comparison, filmography, similar, discover, and so on). `plan_query` appends the matching planning hint to the system prompt.
+3. `select_tools` calls the Gemini model, which is bound to the MCP tools that `langchain-mcp-adapters` loaded from the server. The model returns zero or more tool calls.
+4. `execute_tools` runs the calls in parallel through `ToolNode`. Each call is an MCP `tools/call` request over Streamable HTTP (or stdio) to the FastMCP server.
+5. The server tool validates arguments, resolves genre names to ids from the cached genre list, and calls the matching service in `tmdb/`.
+6. `TMDBClient.request()` is the single outbound path. It adds the Bearer token, retries on 429/5xx/network errors, maps HTTP errors to typed exceptions, sanitises messages, and serves repeat reads from a TTL cache.
+7. The tool trims the TMDB payload (id, title, year, rating, truncated overview, genres, image URLs) and returns it. Failures return `{"ok": false, "error": {...}}` instead of raising.
+8. Control returns to `select_tools` until the model stops requesting tools or `MAX_AGENT_ITERATIONS` is reached. Then `process_results` and `generate_response` produce the final answer and the list of tool calls shown in the UI.
+
+### Direct page path
+
+Home, Discover, Movie Details, People, Compare and Settings do not use the LLM. They call
+`SyncMCPClient`, which runs an async MCP session on a background event-loop thread and exposes
+blocking methods to Streamlit. From the server onward the path is the same as above.
+
+### Transport and lifecycle
+
+- `MCP_TRANSPORT=http` connects to `http://127.0.0.1:8765/mcp`. `stdio` spawns the server as a subprocess.
+- With `MCP_AUTOSTART_SERVER=true`, the app starts the HTTP server if it is not reachable.
+- Conversation state is held by `MemorySaver`, keyed by `thread_id`.
 
 ## Setup
 
